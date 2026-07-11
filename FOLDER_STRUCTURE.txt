@@ -1,0 +1,275 @@
+================================================================================
+EXACT FOLDER STRUCTURE - COPY FILES HERE
+================================================================================
+
+Create this exact folder structure and copy the files as shown:
+
+audio-pipeline/
+│
+├── 📁 app/
+│   ├── __init__.py                    (create empty file)
+│   ├── config.py                      (COPY from app_config.py)
+│   ├── models.py                      (COPY from app_models.py)
+│   └── main.py                        (COPY from app_main.py)
+│
+├── 📁 workers/
+│   ├── __init__.py                    (create empty file)
+│   ├── celery_app.py                  (COPY from workers_celery_app.py)
+│   ├── tasks.py                       (COPY from workers_tasks.py)
+│   │
+│   └── 📁 processors/
+│       ├── __init__.py                (create empty file)
+│       ├── whisper_processor.py       (COPY from workers_whisper_processor.py)
+│       ├── ollama_processor.py        (COPY from workers_ollama_processor.py)
+│       └── validation.py              (COPY from workers_validation.py)
+│
+├── 📁 data/
+│   ├── __init__.py                    (create empty file)
+│   ├── downloader.py                  (COPY from data_downloader.py)
+│   ├── processor.py                   (COPY from data_processor.py)
+│   │
+│   └── 📁 sample_meetings/            (auto-created when you download)
+│       ├── meeting_001_audio.mp3
+│       ├── meeting_001_transcript.txt
+│       └── ...
+│
+├── 📁 uploads/                        (auto-created when you upload)
+│
+├── 📁 database/                       (auto-created on first run)
+│   └── jobs.db                        (auto-created)
+│
+├── 📁 logs/                           (auto-created on first run)
+│
+├── 📁 tests/                          (optional, for unit tests)
+│   ├── __init__.py
+│   ├── test_api.py
+│   ├── test_whisper.py
+│   ├── test_ollama.py
+│   └── test_end_to_end.py
+│
+├── requirements.txt                   (COPY from requirements.txt)
+├── docker-compose.yml                 (COPY from docker-compose.yml)
+├── .env.example                       (COPY from .env.example)
+├── .gitignore                         (COPY from .gitignore)
+├── README.md                          (COPY from README.md)
+├── .git/                              (created by git init)
+└── .gitkeep                           (optional, for empty dirs)
+
+================================================================================
+STEP-BY-STEP FILE COPYING
+================================================================================
+
+Manually copy files (or use script below):
+
+1. Create project folder
+   mkdir audio-pipeline
+   cd audio-pipeline
+
+2. Create app folder & copy files
+   mkdir -p app
+   cp app_config.py app/config.py
+   cp app_models.py app/models.py
+   cp app_main.py app/main.py
+   touch app/__init__.py
+
+3. Create workers folder & copy files
+   mkdir -p workers/processors
+   cp workers_celery_app.py workers/celery_app.py
+   cp workers_tasks.py workers/tasks.py
+   cp workers_whisper_processor.py workers/processors/whisper_processor.py
+   cp workers_ollama_processor.py workers/processors/ollama_processor.py
+   cp workers_validation.py workers/processors/validation.py
+   touch workers/__init__.py workers/processors/__init__.py
+
+4. Create data folder & copy files
+   mkdir -p data/sample_meetings
+   cp data_downloader.py data/downloader.py
+   cp data_processor.py data/processor.py
+   touch data/__init__.py
+
+5. Create other folders
+   mkdir -p uploads database logs tests
+
+6. Copy root files
+   cp requirements.txt .
+   cp docker-compose.yml .
+   cp .env.example .
+   cp .gitignore .
+   cp README.md .
+
+7. Initialize git (optional)
+   git init
+   git add .
+   git commit -m "initial commit"
+
+================================================================================
+AUTOMATED SETUP SCRIPT (Bash)
+================================================================================
+
+Save as setup.sh and run with: bash setup.sh
+
+#!/bin/bash
+
+set -e  # Exit on error
+
+echo "Creating Audio Pipeline project structure..."
+
+# Create directories
+mkdir -p app workers/processors data/sample_meetings uploads database logs tests
+
+# Create __init__.py files
+touch app/__init__.py
+touch workers/__init__.py
+touch workers/processors/__init__.py
+touch data/__init__.py
+touch tests/__init__.py
+
+# Copy app files
+cp app_config.py app/config.py
+cp app_models.py app/models.py
+cp app_main.py app/main.py
+
+# Copy workers files
+cp workers_celery_app.py workers/celery_app.py
+cp workers_tasks.py workers/tasks.py
+cp workers_whisper_processor.py workers/processors/whisper_processor.py
+cp workers_ollama_processor.py workers/processors/ollama_processor.py
+cp workers_validation.py workers/processors/validation.py
+
+# Copy data files
+cp data_downloader.py data/downloader.py
+cp data_processor.py data/processor.py
+
+# Copy root files
+cp requirements.txt .
+cp docker-compose.yml .
+cp .env.example .
+cp .gitignore .
+cp README.md .
+
+echo "✅ Project structure created!"
+echo ""
+echo "Next steps:"
+echo "1. Create virtual environment: python -m venv venv"
+echo "2. Activate venv: source venv/bin/activate"
+echo "3. Install deps: pip install -r requirements.txt"
+echo "4. Start Redis: docker-compose up"
+echo "5. Start Ollama: ollama serve"
+echo "6. Start API: python -m uvicorn app.main:app --reload"
+echo "7. Start worker: celery -A workers.celery_app worker --loglevel=info"
+echo "8. Test: python test_api.py"
+
+================================================================================
+AUTOMATED SETUP SCRIPT (Python)
+================================================================================
+
+Save as setup.py and run with: python setup.py
+
+import os
+import shutil
+from pathlib import Path
+
+def setup_project():
+    dirs = [
+        'app',
+        'workers/processors',
+        'data/sample_meetings',
+        'uploads',
+        'database',
+        'logs',
+        'tests'
+    ]
+    
+    for dir in dirs:
+        Path(dir).mkdir(parents=True, exist_ok=True)
+    
+    # Create __init__.py
+    init_files = [
+        'app/__init__.py',
+        'workers/__init__.py',
+        'workers/processors/__init__.py',
+        'data/__init__.py',
+        'tests/__init__.py'
+    ]
+    
+    for file in init_files:
+        Path(file).touch()
+    
+    # Copy app files
+    file_mappings = {
+        'app_config.py': 'app/config.py',
+        'app_models.py': 'app/models.py',
+        'app_main.py': 'app/main.py',
+        'workers_celery_app.py': 'workers/celery_app.py',
+        'workers_tasks.py': 'workers/tasks.py',
+        'workers_whisper_processor.py': 'workers/processors/whisper_processor.py',
+        'workers_ollama_processor.py': 'workers/processors/ollama_processor.py',
+        'workers_validation.py': 'workers/processors/validation.py',
+        'data_downloader.py': 'data/downloader.py',
+        'data_processor.py': 'data/processor.py',
+    }
+    
+    for src, dst in file_mappings.items():
+        if Path(src).exists():
+            shutil.copy(src, dst)
+            print(f"✓ Copied {src} → {dst}")
+    
+    # Copy root files
+    root_files = [
+        'requirements.txt',
+        'docker-compose.yml',
+        '.env.example',
+        '.gitignore',
+        'README.md'
+    ]
+    
+    for file in root_files:
+        if Path(file).exists():
+            print(f"✓ {file} ready")
+    
+    print("\n✅ Project structure created!")
+
+if __name__ == "__main__":
+    setup_project()
+
+================================================================================
+VERIFY STRUCTURE
+================================================================================
+
+After copying, verify with:
+
+tree -I '__pycache__' audio-pipeline/
+
+Or list files:
+
+find . -type f -name "*.py" | sort
+
+You should see:
+./app/__init__.py
+./app/config.py
+./app/main.py
+./app/models.py
+./data/__init__.py
+./data/downloader.py
+./data/processor.py
+./workers/__init__.py
+./workers/celery_app.py
+./workers/tasks.py
+./workers/processors/__init__.py
+./workers/processors/ollama_processor.py
+./workers/processors/validation.py
+./workers/processors/whisper_processor.py
+
+================================================================================
+WHAT'S CREATED AUTOMATICALLY
+================================================================================
+
+These folders/files are created automatically on first run:
+
+uploads/          - Temporary audio file uploads
+database/jobs.db  - SQLite database
+logs/app.log      - Application logs
+
+Don't create these manually - the code creates them.
+
+================================================================================
