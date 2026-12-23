@@ -1,582 +1,151 @@
-# ️ Asynchronous AI Audio Processing Pipeline
+# Offline Meeting Intelligence Assistant
 
-A **production-grade**, fully asynchronous audio intelligence system
-that transcribes speech to text and automatically extracts structured
-action items using a local LLM --- all with a sub-50ms API response
-time.
+A local-first, privacy-focused AI meeting intelligence platform that converts meeting audio into timestamped transcripts, executive summaries, structured meeting minutes, evidence-backed decisions, deduplicated action items, grounded Q&A (**Ask This Meeting**), and multilingual exports (**PDF, Markdown, CSV, JSON**).
 
-> Upload a file **or** record live from your browser → get back a full
-> transcript + structured task list, without blocking your application.
+With the default local configuration (`OLLAMA_HOST=http://localhost:11434`), all speech transcription (`Faster-Whisper`) and LLM inference (`Ollama` / `qwen3.5:4b`) run **locally** on your machine without sending meeting audio, transcripts, or prompts to external cloud APIs. Configuring a different `OLLAMA_HOST` endpoint changes that privacy boundary.
 
-------------------------------------------------------------------------
+---
 
-## 🆕 What's New (Latest Improvements)
+## Problem Statement
 
-### 1. ️ Web UI Dashboard (`app/static/index.html`)
+Teams and individuals handling sensitive meetings (engineering reviews, legal/compliance discussions, healthcare, internal planning) often avoid cloud transcription and summarization tools due to data residency, privacy, and cost constraints. Existing local scripts frequently lack multi-user isolation, reliable background queuing, structured minute/action extraction, grounded transcript search, and offline-bundled UI/PDF assets.
 
-A full glassmorphism-styled dashboard served directly at
-`http://localhost:8000/`. No separate frontend server needed.
+---
 
--   **Dual input modes** side-by-side --- Upload a file *or* record live
-    from the browser
--   **Live pipeline progress bar** --- shows real-time stage
-    (`transcribing → extracting → validating`) via polling
--   **Active Jobs table** --- auto-refreshing list of all pipeline jobs
-    with status badges
--   **Job Details modal** --- click any row to view the full
-    transcript + all extracted action items with confidence scores
+## Key Features
 
-### 2. Browser-Based Live Recording
+- **100% Offline Web UI:** Local CSS ([app.css](app/static/css/app.css)) and SVG-mask icons ([icons.css](app/static/css/icons.css)) served by FastAPI with zero external CDN requests.
+- **Hardened Audio Upload & Recording:** Extension + MIME + magic-byte validation (`MP3`, `WAV`, `OGG`, `FLAC`, `M4A`, `WEBM`, max `100 MB`), empty-file rejection, owner-scoped SHA-256 deduplication, inline upload feedback, and native browser `MediaRecorder` capture.
+- **Multilingual Transcription & Exports:** Automatic language detection or manual selection (`en`, `hi`, `es`, `fr`, `de`) via `Faster-Whisper`, configurable output language for summaries/minutes/Q&A, and bundled `Noto Sans` + `Noto Sans Devanagari` fonts (`app/assets/fonts/`, [OFL.txt](app/assets/fonts/OFL.txt)) for Latin and Hindi/Devanagari PDF exports.
+- **Meeting Intelligence & Review:** Executive summaries, structured minutes, evidence-backed decisions, deduplicated action items, inline editing (`User-Edited` vs. `AI-Generated`), meeting search/delete, and **PDF / Markdown / CSV / JSON** downloads.
+- **Ask This Meeting (Grounded Q&A):** SQLite FTS5 per-meeting and per-owner isolated retrieval + local Ollama Q&A with timestamped citations.
+- **Multi-User Security & Single-User Mode:** Argon2id password hashing, SQLite `users` & `sessions`, session-bound HMAC CSRF protection + Origin/Referer checks, brute-force lockout, sliding-window rate limits, and an explicit `SINGLE_USER_MODE=True` toggle.
+- **Background Reliability:** Bounded Redis publish retries (`<5s` HTTP `503` when Redis is offline), fail-fast on `ValueError`/`FileNotFoundError`, startup stale-job recovery (`STALE_JOB_MINUTES=30`), and Celery Beat `cleanup_old_uploads` protecting active jobs.
 
-Record directly from your microphone in the browser. Audio is captured
-via the [MediaRecorder
-API](https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder),
-assembled into a WAV blob, and automatically submitted to `POST /upload`
-when you click **Stop Meeting**. No separate software required.
+---
 
-### 3. Asynchronous Ollama Processing (`workers/processors/ollama_processor.py`)
+## Technology Stack
 
-The LLM task extraction pipeline was upgraded from sequential `requests`
-calls to fully **async/concurrent** processing using
-`httpx.AsyncClient`:
+- **Backend API & Auth:** Python `3.11+`, FastAPI, Pydantic v2, `argon2-cffi`, `itsdangerous` / HMAC-SHA256
+- **Queue & Scheduling:** Redis (`redis:7-alpine`), Celery Worker (`--pool=solo` on Windows), Celery Beat
+- **Storage & Search:** SQLite (`WAL` mode + `FTS5` full-text index)
+- **Local AI:** `faster-whisper` (`base`, `int8` CPU) + `Ollama` (`qwen3.5:4b`)
+- **Exports & UI:** `fpdf2` (with local Noto Sans TTF fonts), vanilla HTML/JS + local CSS
 
-  -----------------------------------------------------------------------
-  Before                                After
-  ------------------------------------- ---------------------------------
-  Chunks processed one-by-one           All chunks fired concurrently
-                                        with `asyncio.gather()`
+---
 
-  Per-chunk Ollama health checks        Single health check before
-                                        fan-out
+## Architecture
 
-  Synchronous `requests.post()`         Async `httpx.AsyncClient`
-
-  Sequential, slow for long audio       Parallel --- scales with chunk
-                                        count
-  -----------------------------------------------------------------------
-
-The Celery worker bridges sync→async correctly for all pool types
-(`solo`, `prefork`, `gevent`) using a safe asyncio runner.
-
-### 4. ️ CLI Meeting Recorder (`data/recorder.py`)
-
-A standalone Python script to record live meetings from the terminal.
-Uses **time-slice chunking** --- automatically splits long recordings
-into chunks (default: 15-minute slices) and uploads each chunk to the
-pipeline as it's recorded (fire-and-forget threading). No need to wait
-until the meeting ends.
-
-``` bash
-python data/recorder.py
-# Press Ctrl+C to stop
+```mermaid
+flowchart LR
+    UI["Offline Browser UI\n(index.html, app.css, icons.css)"] -->|"Cookies + X-CSRF-Token\nor Bearer Token"| API["FastAPI Backend\n(app/main.py, auth.py, rate_limit.py)"]
+    API -->|"Extension, MIME,\nMagic Bytes, SHA-256"| VAL["Audio Validation\n(app/audio_validation.py)"]
+    API -->|"WAL + FTS5\n(users, sessions, jobs)"| DB[("SQLite\ndatabase/jobs.db")]
+    API -->|"Enqueue Task\n(queue: celery)"| REDIS[("Redis Broker\nlocalhost:6379")]
+    BEAT["Celery Beat\n(Daily 03:00 Cleanup)"] -->|"cleanup_old_uploads"| REDIS
+    REDIS --> WORKER["Celery Worker\n(--pool=solo)"]
+    WORKER --> STT["Faster-Whisper\n(Local STT + Segments)"]
+    WORKER --> LLM["Local Ollama\n(qwen3.5:4b)"]
+    WORKER -->|"Results + FTS5 Index"| DB
+    API -->|"NotoSans + Devanagari\nPDF, MD, CSV, JSON"| EXP["Exporters\n(app/exporters.py)"]
 ```
 
-------------------------------------------------------------------------
+---
 
-## Architecture Overview
+## Screenshots
 
-    ┌─────────────────────────────────────────────────────────┐
-    │ INPUT METHODS │
-    │ │
-    │ Browser UI (/) CLI Recorder │
-    │ ┌─────────────────┐ ┌─────────────────┐ │
-    │ │ File Upload │ │ PyAudio │ │
-    │ │ (drag & drop) │ │ Time-Slicing │ │
-    │ └────────┬────────┘ └────────┬────────┘ │
-    │ │ ️ Browser MediaRecorder │
-    │ │ (record live in-browser) │
-    └───────────┼─────────────────────────────────────────────┘
-     │
-     ▼ POST /upload
-     ┌──────────────────────┐
-     │ FastAPI + Uvicorn │ ←── Static UI served at /
-     │ (app/main.py) │ ←── /jobs, /status/{id}
-     └──────────┬───────────┘
-     │ enqueue (< 50ms return)
-     ▼
-     ┌──────────────────────┐
-     │ Redis Queue │
-     └──────────┬───────────┘
-     │ consume
-     ▼
-     ┌──────────────────────────────────────────────┐
-     │ Celery Worker │
-     │ │
-     │ Step 1: Faster-Whisper → Full Transcript │
-     │ Step 2: Async Ollama (qwen2.5) │
-     │ ├── chunk 1 ──┐ │
-     │ ├── chunk 2 ──┼── asyncio.gather() ──▶ │
-     │ └── chunk N ──┘ (concurrent) │
-     │ Step 3: Pydantic Validation │
-     └──────────────────┬───────────────────────────┘
-     │ write results
-     ▼
-     ┌──────────────────────┐
-     │ SQLite Database │
-     └──────────────────────┘
-     ▲
-     │ poll
-     GET /status/{job_id} ←── Browser UI polls every 3s
+| Sign In / Registration | Dashboard & Job History |
+| :---: | :---: |
+| ![Login](docs/screenshots/login.png) | ![Dashboard](docs/screenshots/dashboard.png) |
 
-------------------------------------------------------------------------
+| Summary & Review | Timestamped Transcript |
+| :---: | :---: |
+| ![Summary](docs/screenshots/meeting-summary.png) | ![Transcript](docs/screenshots/transcript.png) |
 
-## ️ Tech Stack
+| Grounded Q&A | Multilingual Export |
+| :---: | :---: |
+| ![Q&A](docs/screenshots/meeting-qa.png) | ![Export](docs/screenshots/export.png) |
 
-  ------------------------------------------------------------------------
-  Component                 Technology                Purpose
-  ------------------------- ------------------------- --------------------
-  **API**                   FastAPI + Uvicorn         Async HTTP server
+See [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md) for a step-by-step walkthrough.
 
-  **Web UI**                Vanilla HTML/CSS/JS       Glassmorphism
-                            (Tailwind CDN)            dashboard at `/`
+---
 
-  **Job Queue**             Celery + Redis            Distributed task
-                                                      queue
+## Installation & Windows Setup
 
-  **Speech-to-Text**        Faster-Whisper            Audio transcription
-                                                      (CPU/GPU)
+Requires **Python 3.11+**, **Docker Desktop** (for Redis), and **Ollama**.
 
-  **Local LLM**             Ollama + qwen2.5          Async task
-                                                      extraction
-
-  **LLM HTTP Client**       httpx (async)             Concurrent Ollama
-                                                      API calls
-
-  **Validation**            Pydantic v2               Structured output
-                                                      validation
-
-  **Database**              SQLite                    Job state
-                                                      persistence
-
-  **Audio (CLI)**           PyAudio + wave            Terminal meeting
-                                                      recorder
-
-  **Audio (browser)**       MediaRecorder API         In-browser live
-                                                      recording
-  ------------------------------------------------------------------------
-
-------------------------------------------------------------------------
-
-## Features
-
--   **Sub-50ms API response** --- uploads are queued instantly
--   ️ **Built-in Web Dashboard** --- no separate frontend server needed
--   **Dual recording modes** --- upload a file *or* record live from the
-    browser
--   ️ **CLI Meeting Recorder** --- terminal recorder with time-slice
-    chunking
--   **Concurrent LLM extraction** --- all transcript chunks processed in
-    parallel with `asyncio.gather()`
--   **Automatic retries** --- Celery retries failed tasks up to 3 times
--   **Long transcript support** --- map-reduce chunking for transcripts
-    exceeding LLM context limits
--   **Fully local** --- no cloud APIs, no data leaves your machine
--   **Confidence scoring** --- every extracted task has a confidence
-    score
--   **Type-safe validation** --- Pydantic v2 schemas on every
-    request/response
-
-------------------------------------------------------------------------
-
-## Project Structure
-
-    Asynchronous-AI-audio-processing-pipeline/
-    ├── app/
-    │ ├── config.py # Centralized settings (env-driven)
-    │ ├── models.py # Pydantic request/response schemas
-    │ ├── main.py # FastAPI app & all HTTP endpoints
-    │ └── static/
-    │ └── index.html # Web UI dashboard (served at /)
-    ├── workers/
-    │ ├── celery_app.py # Celery configuration & broker setup
-    │ ├── tasks.py # Main Celery task (sync→async bridge)
-    │ └── processors/
-    │ ├── whisper_processor.py # Faster-Whisper speech-to-text
-    │ ├── ollama_processor.py # Async Ollama LLM task extraction
-    │ └── validation.py # Pydantic output validation
-    ├── data/
-    │ ├── downloader.py # Download real AMI corpus meetings
-    │ ├── processor.py # Batch process audio/transcripts
-    │ ├── recorder.py # CLI time-slice meeting recorder
-    │ └── sample_meetings/ # Local meeting audio files
-    ├── database/ # SQLite database (auto-created)
-    ├── uploads/ # Temporary audio upload storage
-    ├── logs/ # Application logs
-    ├── docker-compose.yml # Redis service
-    ├── requirements.txt # Python dependencies
-    ├── .env.example # Environment variable template
-    └── .gitignore
-
-------------------------------------------------------------------------
-
-## Getting Started
-
-### Prerequisites
-
--   Python 3.9+
--   [Docker Desktop](https://www.docker.com/products/docker-desktop/)
-    (for Redis)
--   [Ollama](https://ollama.com/) installed and running
-
-------------------------------------------------------------------------
-
-### 1. Clone & Set Up Virtual Environment
-
-``` bash
-git clone https://github.com/Preetam314/Asynchronous-AI-audio-processing-pipeline.git
-cd Asynchronous-AI-audio-processing-pipeline
-
-python -m venv venv
-
-# Windows
-venv\Scripts\activate
-
-# macOS / Linux
-source venv/bin/activate
-```
-
-### 2. Install Dependencies
-
-``` bash
+```powershell
+# 1. Create virtual environment, install dependencies, and create .env
+python -m venv .venv
+.venv\Scripts\activate
 pip install -r requirements.txt
-```
+copy .env.example .env
 
-### 3. Configure Environment
+# 2. Generate a persistent SESSION_SECRET_KEY (required when SINGLE_USER_MODE=False)
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+# Paste the output into .env as SESSION_SECRET_KEY=<generated_value>
 
-``` bash
-cp .env.example .env
-# Edit .env to customize settings if needed
-```
+# 3. Start Redis (via Docker)
+docker compose up -d redis
 
-Key environment variables:
-
-  ------------------------------------------------------------------------------
-  Variable               Default                    Description
-  ---------------------- -------------------------- ----------------------------
-  `WHISPER_MODEL_SIZE`   `base`                     Whisper model (`tiny`,
-                                                    `base`, `small`, `medium`,
-                                                    `large`)
-
-  `WHISPER_DEVICE`       `cpu`                      `cpu` or `cuda`
-
-  `OLLAMA_MODEL`         `qwen2.5:latest`           Ollama model name
-
-  `OLLAMA_HOST`          `http://localhost:11434`   Ollama server URL
-
-  `OLLAMA_TIMEOUT`       `120`                      Per-chunk LLM timeout
-                                                    (seconds)
-
-  `REDIS_HOST`           `localhost`                Redis host
-
-  `MAX_UPLOAD_SIZE`      `104857600`                Max audio file size (bytes,
-                                                    default 100 MB)
-  ------------------------------------------------------------------------------
-
-------------------------------------------------------------------------
-
-### 4. Start All Services
-
-You need **4 terminal windows** running simultaneously:
-
-**Terminal 1 --- Redis (via Docker)**
-
-``` bash
-docker-compose up
-```
-
-**Terminal 2 --- Ollama LLM Server**
-
-``` bash
+# 4. Start Ollama & pull the configured model
 ollama serve
+ollama pull qwen3.5:4b   # or set OLLAMA_MODEL in .env
+
+# 5. Start Celery worker (Windows requires --pool=solo)
+celery -A workers.celery_app worker --loglevel=info --pool=solo
+
+# 6. Start Celery Beat scheduler (run only ONE Beat instance)
+celery -A workers.celery_app beat --loglevel=info
+
+# 7. Start FastAPI server & open http://127.0.0.1:8000
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Then pull the model once:
+### Key Configuration Options (`.env`)
+- **`SINGLE_USER_MODE=False`** *(default)*: Multi-user authentication enforced; requires `SESSION_SECRET_KEY` (`>= 32` chars; all API workers must share the same secret). Set `SINGLE_USER_MODE=True` for login-free local single-user usage.
+- **`COOKIE_SECURE=False`**: Local HTTP default; set `COOKIE_SECURE=True` behind HTTPS in multi-user deployments.
+- **`ALLOW_LOCAL_SYNC_FALLBACK=False`**: Set `True` to run `run_audio_pipeline` synchronously inside `/upload` when Redis is unavailable.
 
-``` bash
-ollama pull qwen2.5:latest
+---
+
+## Running Tests
+
+```powershell
+# Run full automated pytest suite (61/61 passing)
+.\.venv\Scripts\python.exe -m pytest -v tests/
+
+# Check live dependency health
+curl http://127.0.0.1:8000/health
 ```
 
-**Terminal 3 --- FastAPI Server**
+- **Pytest:** `61 passed` across all 7 test files (`tests/test_api.py`, `tests/test_intelligence_and_exports.py`, `tests/test_phase2a_repairs.py`, `tests/test_phase2b_offline_and_pdf.py`, `tests/test_phase3_security.py`, `tests/test_storage.py`, `tests/test_validation.py`).
+- **Live Integration:** Verified end-to-end against Docker Redis (`audio_pipeline_redis`), Celery Worker (`--pool=solo`), Celery Beat, FastAPI, Faster-Whisper, Ollama (`qwen3.5:4b`), and headless Chrome (`EXTERNAL_REQUESTS: []`).
 
-``` bash
-# Windows
-venv\Scripts\activate
-python -m uvicorn app.main:app --reload
-```
+---
 
-**Terminal 4 --- Celery Worker**
+## Security & Privacy
 
-``` bash
-# Windows
-venv\Scripts\activate
-celery -A workers.celery_app worker --loglevel=info
-```
+- **Password & Session Security:** Argon2id hashes (`argon2-cffi`), revocable server-side SQLite `sessions`, `HttpOnly` + `SameSite=Lax` cookies, and session-bound HMAC CSRF tokens + Origin/Referer validation. See [docs/SECURITY.md](docs/SECURITY.md).
+- **Local Data & Processing:** Audio, SQLite (`database/jobs.db`), and AI inference stay on your machine. Files are not encrypted at rest by the application itself.
 
-------------------------------------------------------------------------
+---
 
-## Using the Web UI
+## Known Limitations
 
-Open **http://localhost:8000/** in your browser.
+- **Compute & Speed:** CPU Whisper (`base`) and local LLM inference (`qwen3.5:4b`) depend on local CPU/RAM/GPU resources.
+- **PDF Font Coverage:** Bundled Noto Sans fonts cover Latin and Devanagari/Hindi scripts; Arabic, CJK, Cyrillic, and emoji glyphs are not bundled.
+- **Rate Limiter Scope:** `SlidingWindowRateLimiter` is in-memory per API process; multi-worker deployments (`API_WORKERS > 1`) should use Redis-backed or reverse-proxy rate limiting.
+- **Async Queue Dependency:** Background queuing requires Redis + Celery unless `ALLOW_LOCAL_SYNC_FALLBACK=True` is set.
 
-    ┌──────────────────────┬──────────────────────┐
-    │ Upload Audio │ Live Recording │
-    │ │ │
-    │ Drag & drop or │ Click "Start │
-    │ click to browse. │ Meeting" to record │
-    │ Supports MP3, WAV, │ from your mic. │
-    │ OGG, FLAC, M4A. │ Click "Stop Meeting" │
-    │ │ to upload & process. │
-    └──────────────────────┴──────────────────────┘
-    │ Active Pipeline Jobs │
-    │ ┌──────────────────────────────────────┐ │
-    │ │ filename │ time │ status │ progress │ │
-    │ │ ... │ ... │ │ ████ 100% │ │
-    │ └──────────────────────────────────────┘ │
-    │ (click any row for details) │
-    └──────────────────────────────────────────────┘
+---
 
-Click any job row to open a **detail modal** showing: - Full meeting
-transcript (scrollable) - All extracted action items with assignee,
-deadline, and confidence score
+## Documentation
 
-------------------------------------------------------------------------
-
-## API Reference
-
-  Method   Endpoint             Description
-  -------- -------------------- ------------------------------
-  `GET`    `/`                  Web UI Dashboard
-  `GET`    `/health`            Health check
-  `POST`   `/upload`            Upload an audio file
-  `GET`    `/status/{job_id}`   Poll processing status
-  `GET`    `/jobs?limit=10`     List recent jobs
-  `GET`    `/docs`              Swagger interactive API docs
-
-### Upload Audio (cURL)
-
-``` bash
-curl -X POST \
- -F "file=@meeting.mp3" \
- http://localhost:8000/upload
-```
-
-**Response (202 Accepted):**
-
-``` json
-{
- "job_id": "3f2a1b4c-...",
- "status": "queued",
- "filename": "meeting.mp3",
- "message": "File queued for processing"
-}
-```
-
-### Poll Job Status
-
-``` bash
-curl http://localhost:8000/status/3f2a1b4c-...
-```
-
-**Response (completed):**
-
-``` json
-{
- "job_id": "3f2a1b4c-...",
- "status": "completed",
- "filename": "meeting.mp3",
- "progress": "completed",
- "transcript": "John: We need to review the Q3 report by Friday...",
- "tasks": [
- {
- "assignee": "John",
- "task": "Review the Q3 report",
- "deadline": "2024-01-15",
- "confidence": 0.92
- },
- {
- "assignee": "Sarah",
- "task": "Send updated budget to the team",
- "deadline": null,
- "confidence": 0.87
- }
- ],
- "created_at": "2024-01-10T09:00:00",
- "completed_at": "2024-01-10T09:07:34"
-}
-```
-
-**Possible `status` values:** `queued` → `processing` → `completed` /
-`failed` **Possible `progress` values:** `queued` → `transcribing` →
-`extracting` → `validating` → `completed`
-
-------------------------------------------------------------------------
-
-## ️ CLI Meeting Recorder
-
-A standalone terminal recorder that: - Records audio from your
-microphone using PyAudio - Automatically **splits into time-slice
-chunks** (default: 15 min) during the meeting - Uploads each chunk to
-the pipeline in a background thread as recording continues - You don't
-need to wait until the meeting ends to start processing
-
-``` bash
-python data/recorder.py
-# Press Ctrl+C to stop and flush the final chunk
-```
-
-Recorded chunks are saved under `data/local_records/` and each is
-submitted as a separate pipeline job.
-
-------------------------------------------------------------------------
-
-## ️ Sample / Test Data
-
-``` bash
-# Generate synthetic test data (fast, no download)
-python data/downloader.py synthetic
-
-# Download 1 real AMI meeting (large download)
-python data/downloader.py 1
-
-# Batch process a folder of audio files
-python data/processor.py --batch data/sample_meetings/
-```
-
-------------------------------------------------------------------------
-
-## Performance Benchmarks
-
-  -----------------------------------------------------------------------
-  Metric                                Value
-  ------------------------------------- ---------------------------------
-  API response time (upload)            \< 50ms
-
-  Transcription (1-hour audio, CPU)     \~5 minutes
-
-  Task extraction --- sequential (old)  \~2 min/chunk × N chunks
-
-  Task extraction --- async concurrent  \~2 min total (all chunks
-  (new)                                 parallel)
-
-  End-to-end (1-hour meeting)           \~7--10 minutes
-
-  Max concurrent users                  100+ (add more Celery workers)
-
-  Validation rejection rate             \~5--10% (bad LLM output caught)
-
-  Confidence score range                0.5 -- 0.95
-  -----------------------------------------------------------------------
-
-------------------------------------------------------------------------
-
-## ️ Design Decisions
-
-  -----------------------------------------------------------------------
-  Decision                          Rationale
-  --------------------------------- -------------------------------------
-  **asyncio.gather() for LLM        Process all N transcript chunks
-  chunks**                          simultaneously instead of one-by-one
-                                    --- dramatically faster for long
-                                    meetings
-
-  **Single Ollama health check**    Moved from per-chunk to once before
-                                    fan-out --- avoids N redundant HTTP
-                                    round-trips
-
-  **httpx AsyncClient** over        Native async HTTP client, plays well
-  requests                          with `asyncio.gather()`
-
-  **Safe asyncio bridge in Celery** Celery workers may have an event loop
-                                    already (gevent/prefork) --- the
-                                    bridge handles all pool types safely
-
-  **MediaRecorder API** for browser Native browser API, no plugin or
-  recording                         server-side streaming needed
-
-  **PyAudio time-slicing** for CLI  Lets you upload and process meeting
-  recorder                          chunks while the meeting is still
-                                    ongoing
-
-  **Celery + Redis** over AWS SQS   Free, local, horizontally scalable
-
-  **Faster-Whisper** over cloud     Free, accurate, runs offline
-  APIs                              
-
-  **Ollama locally** over OpenAI    No API costs, full data privacy
-
-  **SQLite** over PostgreSQL        No extra server needed at this scale
-  -----------------------------------------------------------------------
-
-------------------------------------------------------------------------
-
-## Troubleshooting
-
-### Redis not running
-
-``` bash
-docker ps # Check if container is running
-docker-compose up -d # Start Redis
-docker-compose logs redis # View Redis logs
-redis-cli ping # Should return PONG
-```
-
-### Ollama connection refused
-
-``` bash
-ollama serve # Start server (keep terminal open)
-ollama list # Check available models
-ollama pull qwen2.5:latest # Pull model if missing
-```
-
-### Celery not picking up tasks
-
-``` bash
-celery -A workers.celery_app worker --loglevel=info
-redis-cli ping # Should return PONG
-```
-
-### API not responding
-
-``` bash
-python -m uvicorn app.main:app --reload
-# Check http://localhost:8000/health
-```
-
-### High memory / slow model loading
-
-``` bash
-# Use a smaller Whisper model
-WHISPER_MODEL_SIZE=tiny python -m uvicorn app.main:app --reload
-
-# Enable GPU
-WHISPER_DEVICE=cuda python -m uvicorn app.main:app --reload
-```
-
-> **Note:** Faster-Whisper loads once at worker startup (\~30s). Ollama
-> loads on first inference (\~10s). This is expected.
-
-### Microphone access denied in browser
-
-Ensure the browser has microphone permissions. The site must be accessed
-over `http://localhost` (or HTTPS) --- microphone access is blocked on
-plain HTTP from non-localhost origins.
-
-------------------------------------------------------------------------
-
-## Supported Audio Formats
-
-  Extension   MIME Type
-  ----------- ---------------
-  `.mp3`      `audio/mpeg`
-  `.wav`      `audio/wav`
-  `.ogg`      `audio/ogg`
-  `.flac`     `audio/flac`
-  `.m4a`      `audio/x-m4a`
-
-Maximum file size: **100 MB** (configurable via `MAX_UPLOAD_SIZE`)
-
-------------------------------------------------------------------------
-
-## License
-
-MIT License --- free to use, modify, and distribute.
+- [Final Report](docs/FINAL_REPORT.md)
+- [Demo Guide](docs/DEMO_GUIDE.md)
+- [Offline Operation Guide](docs/OFFLINE_OPERATION.md)
+- [Security Architecture](docs/SECURITY.md)
+- [Release Checklist](docs/RELEASE_CHECKLIST.md)
+- [Performance Benchmarks](docs/PERFORMANCE.md)
+- [Testing & Verification](docs/TESTING.md)
