@@ -52,24 +52,6 @@ flowchart LR
 
 ---
 
-## Screenshots
-
-| Sign In / Registration | Dashboard & Job History |
-| :---: | :---: |
-| ![Login](docs/screenshots/login.png) | ![Dashboard](docs/screenshots/dashboard.png) |
-
-| Summary & Review | Timestamped Transcript |
-| :---: | :---: |
-| ![Summary](docs/screenshots/meeting-summary.png) | ![Transcript](docs/screenshots/transcript.png) |
-
-| Grounded Q&A | Multilingual Export |
-| :---: | :---: |
-| ![Q&A](docs/screenshots/meeting-qa.png) | ![Export](docs/screenshots/export.png) |
-
-See [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md) for a step-by-step walkthrough.
-
----
-
 ## Installation & Windows Setup
 
 Requires **Python 3.11+**, **Docker Desktop** (for Redis), and **Ollama**.
